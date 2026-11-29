@@ -7,59 +7,44 @@ const {width:worldW, height:worldH, tiles, photos} = galleryData;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo,v));
 const mix = (a,b,t) => a+(b-a)*t;
 const smooth = t => t*t*(3-2*t);
-const edge = 138;
 const stageColor = '#121418';
 const imageDir = './images/';
 let width=1, height=1, fit=1, dpr=1;
 let camera={x:worldW/2,y:worldH/2,z:1}, motion=null, frame=0, chosen=-1;
-let lettering=null, thumbs=null, hitMask=null, moving=false;
+let thumbs=null, moving=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const longEdge = p => Math.max(p.w,p.h);
 const relative = e => {const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
 const center = () => ({x:width/2,y:height/2});
-const amount = z => smooth(clamp(Math.log(z/1.06)/Math.log(3.25/1.06),0,1));
-const locations=tiles.map((t,i)=>{
-  const p=photos[t.id],isMain=i<photos.length;
-  const col=isMain?Math.round((t.x-336)/144):Math.round((t.x-1295)/(3410/35));
-  const row=isMain?Math.round((t.y-1250)/92):Math.round((t.y-846)/(259/3));
-  const w=edge*p.w/longEdge(p),h=edge*p.h/longEdge(p);
-  return {x:worldW/2+(col-(isMain?18:17))*144-w/2,y:(isMain?1050:515)+row*144-h/2,w,h};
+// Both drawing and picking use the artwork's original coordinates at every scale.
+const placements=tiles.map(tile=>{
+  const [u,v,uw,vh]=tile.crop;
+  return {...tile,u,v,uw,vh};
 });
-function geometry(i,t){
-  const a=tiles[i],b=locations[i],s=a.crop;
-  return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),w:mix(a.w,b.w,t),h:mix(a.h,b.h,t),
-    u:mix(s[0],0,t),v:mix(s[1],0,t),uw:mix(s[2],1,t),vh:mix(s[3],1,t)};
+const hitContext=document.createElement('canvas').getContext('2d');
+function worldAt(p){
+  const k=fit*camera.z;
+  return {x:camera.x+(p.x-width/2)/k,y:camera.y+(p.y-height/2)/k};
 }
-function worldAt(p){const k=fit*camera.z;return {x:camera.x+(p.x-width/2)/k,y:camera.y+(p.y-height/2)/k};}
-function locate(p,allowUnderMask=false){
-  const w=worldAt(p),t=amount(camera.z);
-  for(let i=tiles.length-1;i>=0;i--){
-    const r=geometry(i,t),u=(w.x-r.x)/r.w,v=(w.y-r.y)/r.h;
-    if(u<0||v<0||u>=1||v>=1)continue;
-    if(!allowUnderMask && t<.1 && hitMask){
-      const px=i%20*106+Math.floor(u*106),py=Math.floor(i/20)*70+Math.floor(v*70);
-      if(hitMask[(py*lettering.width+px)*4+3]<45)continue;
-    }
-    return {i,u:r.u+u*r.uw,v:r.v+v*r.vh};
-  }
-  return {i:-1,x:w.x,y:w.y};
+function locate(p){
+  const point=worldAt(p);
+  const i=hitContext.isPointInPath(glyphs,point.x,point.y)
+    ?placements.findIndex(r=>point.x>=r.x&&point.x<r.x+r.w&&point.y>=r.y&&point.y<r.y+r.h)
+    :-1;
+  return {...point,i};
 }
-function materialPoint(a,z){
-  if(a.i<0)return a;
-  const r=geometry(a.i,amount(z));
-  return {x:r.x+(a.u-r.u)/r.uw*r.w,y:r.y+(a.v-r.v)/r.vh*r.h};
-}
+const densities=placements.map(r=>Math.min(photos[r.id].w*r.uw/r.w,photos[r.id].h*r.vh/r.h));
+const maximumDensity=Math.max(...densities);
 function nativeZoom(i){
-  const pixels=i<0?7680:longEdge(photos[tiles[i].id]);
-  return Math.max(3.25,pixels/(fit*edge*dpr));
+  return Math.max(1,(i<0?maximumDensity:densities[i])/(fit*dpr));
 }
-function anchorCamera(a,p,z){
-  const w=materialPoint(a,z),k=fit*z;
-  camera={x:w.x-(p.x-width/2)/k,y:w.y-(p.y-height/2)/k,z};
+function anchorCamera(point,p,z){
+  const k=fit*z;
+  camera={x:point.x-(p.x-width/2)/k,y:point.y-(p.y-height/2)/k,z};
 }
 function schedule(){if(!frame)frame=requestAnimationFrame(paint);}
 function zoomBy(p,factor){
-  const a=locate(p,true),prior=motion?.kind==='wheel'?motion.to:camera.z;
+  const a=locate(p),prior=motion?.kind==='wheel'?motion.to:camera.z;
   const ceiling=factor<1?Math.max(camera.z,nativeZoom(a.i)):nativeZoom(a.i);
   const to=clamp(prior*factor,1,Math.max(ceiling,camera.z));
   motion={kind:'wheel',from:camera.z,to,anchor:a,p,start:performance.now(),ms:reduced?0:125};
@@ -68,21 +53,34 @@ function zoomBy(p,factor){
 function fly(x,y,z){
   motion={kind:'fly',before:{...camera},x,y,to:z,start:performance.now(),ms:reduced?0:280};schedule();
 }
-function reset(){chosen=-1;fly(worldW/2,worldH/2,1);updateBar();}
-function openTile(i,oneToOne=false){
+function reset(){chosen=-1;fly(worldW/2,worldH/2,1);}
+function focusPoint(r){
+  // A tile cut by a curved stroke may have its center in the empty surround.
+  const middle={x:r.x+r.w/2,y:r.y+r.h/2};
+  if(hitContext.isPointInPath(glyphs,middle.x,middle.y))return middle;
+  let nearest=middle,best=Infinity;
+  for(let y=.5;y<16;y++)for(let x=.5;x<16;x++){
+    const point={x:r.x+x*r.w/16,y:r.y+y*r.h/16};
+    const distance=(x-8)**2+(y-8)**2;
+    if(distance<best&&hitContext.isPointInPath(glyphs,point.x,point.y)){nearest=point;best=distance;}
+  }
+  return nearest;
+}
+function openTile(i,oneToOne=false,point=null){
   if(i<0)return;
-  chosen=i;const r=locations[i];
-  const z=oneToOne?nativeZoom(i):clamp(Math.min(width*.91/(fit*r.w),height*.89/(fit*r.h)),3.25,nativeZoom(i));
-  fly(r.x+r.w/2,r.y+r.h/2,z);updateBar();
+  chosen=i;
+  const r=placements[i],focus=point||focusPoint(r);
+  const z=oneToOne?nativeZoom(i):clamp(Math.min(width*.91/(fit*r.w),height*.89/(fit*r.h)),1,nativeZoom(i));
+  if(point){
+    const k=fit*camera.z;
+    const p={x:width/2+(point.x-camera.x)*k,y:height/2+(point.y-camera.y)*k};
+    motion={kind:'wheel',from:camera.z,to:z,anchor:point,p,start:performance.now(),ms:reduced?0:240};
+    schedule();
+  }else fly(focus.x,focus.y,z);
 }
 function adjacent(step){
   if(chosen<0)return;
   openTile((tiles[chosen].id+step+photos.length)%photos.length);
-}
-function updateBar(){
-  const active=chosen>=0;
-  for(const id of ['prev','next','native'])$(id).hidden=!active;
-  $('caption').textContent=active?'写真 '+(tiles[chosen].id+1)+' / '+photos.length:photos.length+'枚の写真';
 }
 function resize(){
   const r=canvas.getBoundingClientRect();width=Math.max(1,r.width);height=Math.max(1,r.height);
@@ -167,34 +165,34 @@ function paint(now){
     if(t===1)motion=null;else schedule();
   }
   stamp++;wanted=new Map();
-  const t=amount(camera.z),k=fit*camera.z,left=width/2-camera.x*k,top=height/2-camera.y*k;
-  ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);ctx.globalAlpha=1;
+  const k=fit*camera.z,left=width/2-camera.x*k,top=height/2-camera.y*k;
+  const px=canvas.width/width,py=canvas.height/height;
+  ctx.setTransform(px,0,0,py,0,0);ctx.globalAlpha=1;
   ctx.fillStyle=stageColor;ctx.fillRect(0,0,width,height);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   const poster=$('poster');
-  if(t===0||!thumbs||!lettering){
-    if(poster.complete&&poster.naturalWidth)ctx.drawImage(poster,left,top,worldW*k,worldH*k);
-  }else{
-    for(let i=0;i<tiles.length;i++){
-      const r=geometry(i,t),x=left+r.x*k,y=top+r.y*k,w=r.w*k,h=r.h*k;
+  const overviewAlpha=thumbs?1-smooth(clamp((camera.z-1)/1.35,0,1)):1;
+  if(overviewAlpha<1){
+    ctx.save();
+    ctx.setTransform(px*k,0,0,py*k,px*left,py*top);
+    ctx.clip(glyphs);
+    ctx.setTransform(px,0,0,py,0,0);
+    for(let i=0;i<placements.length;i++){
+      const r=placements[i],x=left+r.x*k,y=top+r.y*k,w=r.w*k,h=r.h*k;
       if(x+w<0||y+h<0||x>=width||y>=height)continue;
-      ctx.globalAlpha=t;drawRaw(i,r,x,y,w,h);
-      if(t<1){
-        const s=tiles[i].crop;
-        ctx.globalAlpha=1-t;
-        ctx.drawImage(lettering,i%20*106,Math.floor(i/20)*70,106,70,x+(s[0]-r.u)/r.uw*w,y+(s[1]-r.v)/r.vh*h,s[2]/r.uw*w,s[3]/r.vh*h);
-      }
+      drawRaw(i,r,x,y,w,h);
     }
+    ctx.restore();
   }
-  ctx.globalAlpha=1;$('scale').textContent=camera.z.toFixed(1)+'×';
+  if(overviewAlpha>0&&poster.complete&&poster.naturalWidth){
+    ctx.globalAlpha=overviewAlpha;
+    ctx.drawImage(poster,left,top,worldW*k,worldH*k);
+  }
+  ctx.globalAlpha=1;
   launch();
 }
 $('poster').addEventListener('load',schedule);
-Promise.all([fetchImage(imageDir+'lettering.webp'),fetchImage(imageDir+'thumbnails.webp')]).then(([a,b])=>{
-  lettering=a;thumbs=b;
-  const tmp=document.createElement('canvas');tmp.width=a.width;tmp.height=a.height;
-  const g=tmp.getContext('2d',{willReadFrequently:true});g.drawImage(a,0,0);
-  hitMask=g.getImageData(0,0,a.width,a.height).data;tmp.width=1;tmp.height=1;schedule();
-}).catch(()=>{$('caption').textContent='写真を読み込めません。再読み込みしてください。';});
+fetchImage(imageDir+'thumbnails.webp').then(img=>{thumbs=img;schedule();})
+  .catch(()=>{canvas.setAttribute('aria-label','画像を読み込めませんでした。ページを再読み込みしてください。');});
 canvas.addEventListener('wheel',e=>{
   e.preventDefault();
   const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?height:1);
@@ -206,7 +204,7 @@ function startGesture(){
   const points=[...fingers.values()];
   if(points.length>=2){
     const [a,b]=points,p={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-    gesture={type:'pinch',anchor:locate(p,true),distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),z:camera.z};
+    gesture={type:'pinch',anchor:locate(p),distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),z:camera.z};
     moving=true;
   }else if(points.length===1)gesture={type:'pan',start:points[0],cam:{...camera}};
   else gesture=null;
@@ -232,25 +230,23 @@ canvas.addEventListener('pointermove',e=>{
 });
 function release(e,cancel){
   if(!fingers.has(e.pointerId))return;
-  const tap=!moving&&!cancel&&fingers.size===1,p=relative(e),hit=tap?locate(p).i:-1;
+  const tap=!moving&&!cancel&&fingers.size===1,p=relative(e),hit=tap?locate(p):null;
   fingers.delete(e.pointerId);startGesture();
-  if(hit>=0)openTile(hit);
+  if(hit&&hit.i>=0)openTile(hit.i,false,hit);
 }
 canvas.addEventListener('pointerup',e=>release(e,false));
 canvas.addEventListener('pointercancel',e=>release(e,true));
 canvas.addEventListener('lostpointercapture',e=>release(e,true));
-$('home').onclick=reset;$('more').onclick=()=>zoomBy(center(),1.5);$('less').onclick=()=>zoomBy(center(),1/1.5);
-$('prev').onclick=()=>adjacent(-1);$('next').onclick=()=>adjacent(1);$('native').onclick=()=>openTile(chosen,true);
-$('help').onclick=()=>$('guide').showModal();$('dismiss').onclick=()=>$('guide').close();
 window.addEventListener('keydown',e=>{
-  if($('guide').open||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==='Escape'||e.key==='Home')reset();
+  else if(e.key==='1'&&chosen>=0)openTile(chosen,true);
   else if(e.key==='+'||e.key==='=')zoomBy(center(),1.4);
   else if(e.key==='-')zoomBy(center(),1/1.4);
   else if(e.key==='Enter'&&(e.target===canvas||e.target===document.body)){
-    let i=locate(center(),true).i;
-    if(i<0){const w=worldAt(center()),t=amount(camera.z);
-      let best=Infinity;tiles.forEach((_,j)=>{const r=geometry(j,t),d=Math.hypot(w.x-r.x-r.w/2,w.y-r.y-r.h/2);if(d<best){best=d;i=j;}});}
+    let i=locate(center()).i;
+    if(i<0){const w=worldAt(center());
+      let best=Infinity;tiles.forEach((_,j)=>{const r=placements[j],d=Math.hypot(w.x-r.x-r.w/2,w.y-r.y-r.h/2);if(d<best){best=d;i=j;}});}
     openTile(i);
   }else if(e.key.startsWith('Arrow')){
     if(chosen>=0&&(e.key==='ArrowLeft'||e.key==='ArrowRight'))adjacent(e.key==='ArrowLeft'?-1:1);
@@ -259,4 +255,3 @@ window.addEventListener('keydown',e=>{
   }else return;e.preventDefault();
 });
 new ResizeObserver(resize).observe($('stage'));window.addEventListener('resize',resize);resize();
-

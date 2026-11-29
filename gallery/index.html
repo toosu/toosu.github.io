@@ -7,26 +7,10 @@
 <title>2022-10 → 2024-11 gallery | VRChat</title>
 <link rel="icon" href="../favicon.svg">
 <link rel="preload" as="image" href="./images/overview.webp" fetchpriority="high">
-<link rel="stylesheet" href="./gallery.css">
+<link rel="stylesheet" href="./gallery.css?v=immersive-1">
 <main id="stage" aria-label="VRChat フォトモザイク">
  <img id="poster" src="./images/overview.webp" alt="301枚の写真で形作ったVRChatの文字。上段には2022-10 → 2024-11 gallery。" fetchpriority="high">
- <canvas id="art" tabindex="0" aria-label="写真ギャラリー。ホイールでカーソル位置にズーム、ドラッグで移動。Enterで写真を開く。"></canvas>
+ <canvas id="art" tabindex="0" aria-label="写真ギャラリー。ホイールでカーソル位置にズーム、ドラッグで移動。Enterで写真に寄る。Escで全体表示。"></canvas>
 </main>
-<footer>
- <div class="caption"><strong id="caption">301枚の写真</strong><span class="hint">ホイールでズーム · ドラッグで移動</span></div>
- <nav aria-label="ギャラリーの操作">
-  <button id="less" aria-label="縮小" title="縮小">−</button><output id="scale" aria-label="倍率">1.0×</output><button id="more" aria-label="拡大" title="拡大">＋</button>
-  <button id="prev" hidden aria-label="前の写真">前へ</button><button id="next" hidden aria-label="次の写真">次へ</button>
-  <button id="native" hidden title="元画像の1ピクセルを画面の1ピクセルで表示">1:1</button>
-  <button id="home">全体</button><button id="help" aria-label="操作方法" title="操作方法">?</button>
- </nav>
-</footer>
-<dialog id="guide"><h1>写真の見かた</h1>
- <p>ホイールを手前・奥に回すと、カーソルの位置を中心に縮小・拡大します。ドラッグで移動できます。スマートフォンではピンチでズーム、一本指で移動します。</p>
- <p>写真をクリックまたはタップすると、縦横比を保ったまま一枚を大きく表示します。「1:1」で元の解像度を確認できます。</p>
- <p>キーボードでは ＋ / − でズーム、矢印キーで移動、Enterで写真を開きます。Escで全体に戻ります。</p>
- <button id="dismiss">閉じる</button>
-</dialog>
-<noscript>ズームして鑑賞するにはJavaScriptを有効にしてください。</noscript>
-<script src="./layout.js" defer></script><script src="./viewer.js" defer></script>
+<script src="./layout.js" defer></script><script src="./glyphs.js" defer></script><script src="./viewer.js?v=fixed-1" defer></script>
 </html>
